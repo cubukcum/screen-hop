@@ -25,8 +25,6 @@
 //! # }
 //! ```
 
-#[macro_use]
-extern crate nom;
 extern crate mccs;
 extern crate serde;
 #[macro_use]
@@ -44,7 +42,6 @@ use {
 #[path = "../../caps/src/testdata.rs"]
 mod testdata;
 
-#[rustfmt::skip::macros(named)]
 mod version_req;
 /// Describes how to interpret a table's raw value.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]

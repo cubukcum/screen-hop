@@ -2,6 +2,7 @@
 name = "screenhop-ui"
 version = "0.4.0-alpha"
 rust-version.workspace = true
+repository.workspace = true
 edition.workspace = true
 license.workspace = true
 
