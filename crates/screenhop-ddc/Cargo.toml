@@ -8,3 +8,7 @@ license.workspace = true
 screenhop-core = { path = "../screenhop-core" }
 screenhop-identity = { path = "../screenhop-identity" }
 ddc-hi = { workspace = true }
+
+[dev-dependencies]
+mccs = "0.1"
+mccs-db = "0.1"

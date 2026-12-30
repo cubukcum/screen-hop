@@ -223,6 +223,15 @@ fn backend_local_id(backend: &str, backend_id: &str, index: usize) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn bundled_mccs_database_decodes_input_select_for_supported_versions() {
+        for (major, minor) in [(2, 0), (2, 1), (2, 2), (3, 0)] {
+            let db = mccs_db::Database::from_version(&mccs::Version::new(major, minor));
+            let input = db.get(VCP_INPUT_SELECT).expect("missing input select");
+            assert_eq!(input.name.as_deref(), Some("Input Select"));
+        }
+    }
+
     fn monitor_info(
         manufacturer: Option<&str>,
         model: Option<&str>,

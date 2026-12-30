@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.4.0-alpha — Windows tray and safer switching (pre-release)
+
+- Choose a named source from the Windows notification area. Use Hide to tray to keep
+  screen-hop running, or close the window to quit.
+- View both sources side by side, refresh the current input, and distinguish an unverified
+  last request from a monitor-confirmed input. Keyboard focus is visible throughout setup.
+- Rescan for displays, go back a step, and save light or dark mode. Existing local setups
+  and source names are preserved. New source names must be distinct.
+- Check the monitor model as well as its handle and reject conflicting safety rules.
+  Setup now requires consecutive observations of B and checks whether returning to A is allowed.
+- Reuse verified switch results, clear stale history on conflicting reads, and stop retrying
+  when there is insufficient time to verify another write.
+- Refresh the dependency lockfile and replace the outdated YAML parser used by the monitor
+  database. CI checks the locked dependencies against RustSec before publishing.
+
+Exit the app and run the new installer on each PC. The Windows build is unsigned.
+Real switching still depends on the monitor, GPU and cable. Keep the monitor button accessible.
+
 ## v0.3.2-alpha — source names and Windows app identity (pre-release)
 
 ### Added

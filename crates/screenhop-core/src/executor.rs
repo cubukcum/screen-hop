@@ -72,17 +72,18 @@ impl<D: MonitorDriver, L: Delayer, C: Clock> SwitchExecutor<D, L, C> {
         let started_ms = self.clock.now_ms();
         let deadline_ms = started_ms.saturating_add(u64::from(policy.ceiling_ms));
         let mut attempts = 0u32;
+        let mut observed_value = None;
         for i in 0..policy.max_attempts {
+            // Back off only *between* attempts, and avoid another write if there isn't
+            // even time for the panel to settle before verification.
+            let wait = policy.backoff_ms.saturating_mul(i);
+            let remaining = deadline_ms.saturating_sub(self.clock.now_ms());
+            if i > 0 && u64::from(wait) + u64::from(policy.settle_ms) >= remaining {
+                break;
+            }
+            self.delay_clamped(wait, deadline_ms);
             if self.clock.now_ms() >= deadline_ms {
-                return SwitchResult {
-                    outcome: SwitchOutcome::Failed,
-                    attempts,
-                    observed_value: None,
-                    detail: Some(format!(
-                        "Hard ceiling of {} ms reached after {attempts} attempt(s).",
-                        policy.ceiling_ms
-                    )),
-                };
+                break;
             }
             attempts += 1;
 
@@ -95,30 +96,32 @@ impl<D: MonitorDriver, L: Delayer, C: Clock> SwitchExecutor<D, L, C> {
                     return SwitchResult {
                         outcome: SwitchOutcome::Unsupported,
                         attempts,
-                        observed_value: None,
+                        observed_value,
                         detail: Some(
-                            "Set input reported the code unsupported; use a fallback path.".into(),
+                            "The monitor rejected this input. Use its physical source button."
+                                .into(),
                         ),
                     };
                 }
-                DdcWriteResult::Failed => {
-                    self.backoff(policy, i, deadline_ms);
-                    continue;
-                }
+                DdcWriteResult::Failed => continue,
                 DdcWriteResult::Ok => {}
             }
 
             // Write accepted — let the panel settle before verifying (never sleeping past the ceiling).
             self.delay_clamped(policy.settle_ms, deadline_ms);
 
-            if !policy.readback_reliable {
+            // A slow write or the settle delay can consume the entire remaining budget.
+            // Never start another (potentially blocking) DDC call after the deadline.
+            if !policy.readback_reliable || self.clock.now_ms() >= deadline_ms {
                 return SwitchResult {
                     outcome: SwitchOutcome::AssumedSuccessReadbackInconclusive,
                     attempts,
                     observed_value: None,
-                    detail: Some(
-                        "Write OK; read-back skipped (panel marked read-back-unreliable).".into(),
-                    ),
+                    detail: Some(if policy.readback_reliable {
+                        "Write accepted, but the verification deadline expired.".into()
+                    } else {
+                        "Write accepted. Input verification is unreliable on this monitor.".into()
+                    }),
                 };
             }
 
@@ -131,10 +134,9 @@ impl<D: MonitorDriver, L: Delayer, C: Clock> SwitchExecutor<D, L, C> {
                         detail: None,
                     };
                 }
-                Some(_) => {
-                    // Confirmed-wrong: the write didn't take. Retry.
-                    self.backoff(policy, i, deadline_ms);
-                    continue;
+                Some(observed) => {
+                    // Keep the last real input for the UI even if all retries fail.
+                    observed_value = Some(observed);
                 }
                 None => {
                     // Read-back FAILED after a successful write. Per the plan this is
@@ -143,7 +145,9 @@ impl<D: MonitorDriver, L: Delayer, C: Clock> SwitchExecutor<D, L, C> {
                         outcome: SwitchOutcome::AssumedSuccessReadbackInconclusive,
                         attempts,
                         observed_value: None,
-                        detail: Some("Write OK; read-back failed (inconclusive).".into()),
+                        detail: Some(
+                            "Write accepted, but the monitor did not report its input.".into(),
+                        ),
                     };
                 }
             }
@@ -152,18 +156,14 @@ impl<D: MonitorDriver, L: Delayer, C: Clock> SwitchExecutor<D, L, C> {
         SwitchResult {
             outcome: SwitchOutcome::Failed,
             attempts,
-            observed_value: None,
-            detail: Some(format!("Switch not confirmed after {attempts} attempt(s).")),
-        }
-    }
-
-    fn backoff(&self, policy: &ActuationPolicy, attempt_index: u32, deadline_ms: u64) {
-        if policy.backoff_ms > 0 {
-            // Linear backoff, overflow-safe (a large backoff_ms × attempt would otherwise wrap/panic).
-            let wait = policy
-                .backoff_ms
-                .saturating_mul(attempt_index.saturating_add(1));
-            self.delay_clamped(wait, deadline_ms);
+            observed_value,
+            detail: Some(if attempts < policy.max_attempts {
+                format!("Stopped at the {} ms switching ceiling.", policy.ceiling_ms)
+            } else if let Some(value) = observed_value {
+                format!("The monitor last reported input 0x{value:02X}. Try switching again.")
+            } else {
+                "The monitor did not accept the switch. Check that DDC/CI is enabled.".into()
+            }),
         }
     }
 
@@ -392,7 +392,37 @@ mod tests {
         let r = e.execute(&req(), &default_policy());
         assert_eq!(r.outcome, SwitchOutcome::Failed);
         assert_eq!(r.attempts, 3);
+        assert_eq!(r.observed_value, Some(0x11));
         assert_eq!(e.driver_mut().write_calls, 3);
+    }
+
+    #[test]
+    fn no_backoff_after_final_failed_write() {
+        let mut fake = Fake::new();
+        fake.write_result = DdcWriteResult::Failed;
+        let clock = TestClock::default();
+        let mut e = SwitchExecutor::new(fake, clock.clone(), clock.clone());
+        let mut p = default_policy();
+        p.backoff_ms = 400;
+        let r = e.execute(&req(), &p);
+        assert_eq!(r.outcome, SwitchOutcome::Failed);
+        assert_eq!(r.attempts, 3);
+        assert_eq!(clock.now_ms(), 400 + 800);
+    }
+
+    #[test]
+    fn accepted_write_at_deadline_is_inconclusive_without_another_ddc_call() {
+        let clock = TestClock::default();
+        let mut e = SwitchExecutor::new(Fake::new(), clock.clone(), clock.clone());
+        let mut p = default_policy();
+        p.ceiling_ms = 100;
+        p.settle_ms = 200;
+        let r = e.execute(&req(), &p);
+        assert_eq!(r.outcome, SwitchOutcome::AssumedSuccessReadbackInconclusive);
+        assert_eq!(r.observed_value, None);
+        assert_eq!(e.driver_mut().write_calls, 1);
+        assert_eq!(e.driver_mut().read_calls, 0);
+        assert_eq!(clock.now_ms(), 100);
     }
 
     #[test]
@@ -416,12 +446,10 @@ mod tests {
             "expected ceiling detail, got {:?}",
             r.detail
         );
-        // ~3 attempts fit before 2.5s elapses (settle 1s each), far short of max_attempts.
-        assert!(
-            r.attempts <= 4,
-            "attempts should be ceiling-bounded, got {}",
-            r.attempts
-        );
+        // Only two full settle/verify cycles fit in the available time.
+        assert_eq!(r.attempts, 2);
+        assert_eq!(r.observed_value, Some(0x11));
+        assert_eq!(e.driver_mut().read_calls, 2);
     }
 
     proptest! {

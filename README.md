@@ -22,6 +22,23 @@ The normal flow is deliberately small:
 4. screen-hop observes Source B and attempts to return to Source A.
 5. Name the two sources and use the compact switch window from then on.
 
+## Install or update on Windows
+
+Download `screen-hop-setup.exe` and its SHA-256 file from the
+[GitHub prereleases](https://github.com/cubukcum/screen-hop/releases).
+Exit screen-hop on each PC, including any copy hidden in the notification area, and run the
+installer over your existing installation. The installer keeps the local monitor setup and
+source names. Each PC has its own settings.
+
+The switch window keeps A and B in fixed positions. Select either destination or use the
+main switch button. **Current** means the monitor confirmed the source. **Last requested**
+is an unverified hint when the monitor stops answering. If the monitor reports a third input,
+choose A or B explicitly. **Refresh input** checks the monitor without switching.
+
+On Windows, **Hide to tray** keeps the app running. Click the icon to reopen the window or
+right-click for named source commands and Quit. The window's close button exits the app.
+Settings saves the light or dark theme and lets you rename sources without recapturing inputs.
+
 ## Important hardware boundary
 
 Local control depends on the monitor continuing to accept DDC/CI commands from this PC's cable
@@ -37,7 +54,7 @@ Other limits:
 - Enable DDC/CI in the monitor's on-screen menu.
 - A switch usually takes 1–3 seconds and may retry.
 - screen-hop never probes arbitrary input codes.
-- A disconnected, sleeping, or re-enumerated display may require reopening setup.
+- If a display is missing or has changed, reconnect it and select **Rescan** in setup.
 - A DDC call stuck inside an OS/backend cannot be cancelled; reopen the app if an operation hangs.
 - Pre-OS, BIOS, and login-screen control are outside the app's reach.
 
@@ -47,12 +64,11 @@ The guarded DDC engine, retry/read-back behavior, monitor fingerprinting, local 
 two-source application model are covered by automated tests. Real hardware still decides whether
 the one-PC round trip works for a particular setup; use the included spike before relying on it.
 
-The current UI is a compact Slint window. A native system-tray icon and global hotkey are separate
-future enhancements; they are not silently simulated by the current build.
+The current UI uses Slint and includes a Windows tray menu. Global hotkeys are not implemented.
 
 ## Build and run
 
-Requires stable Rust 1.92 or newer.
+Requires stable Rust 1.96 or newer.
 
 ```sh
 cargo build --workspace

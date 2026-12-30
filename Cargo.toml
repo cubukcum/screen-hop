@@ -1,5 +1,6 @@
 [workspace]
 resolver = "2"
+exclude = ["vendor/mccs-db"]
 members = [
     "crates/screenhop-app",
     "crates/screenhop-core",
@@ -13,24 +14,26 @@ members = [
 [workspace.package]
 edition = "2021"
 license = "MIT"
-repository = "https://github.com/screen-hop/screen-hop"
-# MSRV is dictated by the Slint UI stack, not our own code: i-slint-* 1.17 requires rustc 1.92
-# (other deps need 1.86–1.88). Our crates themselves build on much older Rust, but the GUI can't,
-# so a low MSRV isn't honestly supportable. CI builds/tests on current stable; this documents the
-# real floor for anyone building from source.
-rust-version = "1.92"
+repository = "https://github.com/cubukcum/screen-hop"
+# The locked Slint 1.19 stack includes parlance, which requires Rust 1.96.
+rust-version = "1.96"
 
 # Centralized third-party versions keep the small local workspace consistent. Crates opt in via
 # `dep = { workspace = true }`.
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = "1.0.157"
 sha2 = "0.10"
 ddc-hi = "0.4"
-slint = "1"
-slint-build = "1"
+slint = "1.19.1"
+slint-build = "1.19.1"
 image = { version = "0.25", default-features = false, features = ["png"] }
 # Per-user config/data directory resolution for local monitor/source state.
 directories = "5"
 # Dev-only: property-based testing for invariant proofs (e.g. the D7 soft-brick guard).
 proptest = "1"
+
+# ddc-hi 0.4 requires mccs-db 0.1, whose YAML dependency is affected by RUSTSEC-2018-0005.
+# Keep the driver and its monitor IDs intact. See vendor/mccs-db/PATCH.md.
+[patch.crates-io]
+mccs-db = { path = "vendor/mccs-db" }

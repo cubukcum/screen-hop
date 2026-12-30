@@ -1,9 +1,11 @@
 import { Theme } from "theme.slint";
+import { Palette } from "std-widgets.slint";
 import { TrayFlyout, SourceChoice } from "tray_flyout.slint";
 import { SetupWizard, DetectedMonitor } from "onboarding.slint";
 import { Settings } from "settings.slint";
 
 export { Theme }
+export { TrayIcon } from "tray.slint";
 
 // screen-hop is deliberately a local utility: one selected monitor, two captured inputs, and
 // one primary toggle. Rust owns every state transition; this surface never claims that a switch
@@ -14,12 +16,23 @@ export component AppWindow inherits Window {
     default-font-family: Theme.font;
     background: Theme.bg;
 
-    in-out property <bool> dark <=> Theme.dark;
+    in-out property <bool> dark: false;
+    function apply-theme() {
+        Theme.dark = root.dark;
+        Palette.color-scheme = root.dark ? ColorScheme.dark : ColorScheme.light;
+    }
+    init => { root.apply-theme(); }
+    changed dark => { root.apply-theme(); }
     in-out property <int> screen: 0; // 0 = flyout · 1 = setup · 2 = settings
 
     // Local flyout/settings view model.
     in-out property <string> monitor-name: "Studio monitor";
     in-out property <string> monitor-detail: "Local DDC/CI display";
+    in-out property <string> version;
+    in-out property <bool> tray-available: false;
+    in-out property <bool> refreshing: false;
+    in-out property <bool> detecting: false;
+    in-out property <int> last-requested: -1;
     in-out property <[SourceChoice]> sources: [
         { label: "Desk PC", detail: "DisplayPort · 0x0F", configured: true },
         { label: "Laptop", detail: "HDMI 1 · 0x11", configured: true },
@@ -29,7 +42,7 @@ export component AppWindow inherits Window {
     in-out property <bool> ready: true;
     // 0 ready/neutral · 1 confirmed · 2 switching · 3 inconclusive/warning · 4 error
     in-out property <int> status-kind: 0;
-    in-out property <string> status-text: "Ready";
+    in-out property <string> status-text: "Input confirmed";
     in-out property <string> message: "";
 
     // Setup view model. Rust advances the step only after each physical/DDC operation succeeds.
@@ -39,6 +52,10 @@ export component AppWindow inherits Window {
     in-out property <int> selected-monitor: 0;
     in-out property <int> setup-step: 1; // 1 select · 2 capture A · 3 capture/test B · 4 name
     in-out property <bool> setup-busy: false;
+    in-out property <bool> setup-can-cancel: false;
+    in-out property <bool> setup-can-proceed: false;
+    in-out property <bool> setup-can-rescan: false;
+    in-out property <int> setup-message-kind: 0;
     in-out property <string> setup-message: "";
     in-out property <string> source-a-name: "Desk PC";
     in-out property <string> source-b-name: "Laptop";
@@ -47,6 +64,11 @@ export component AppWindow inherits Window {
 
     callback switch-source(int);
     callback toggle();
+    callback refresh();
+    callback hide-to-tray();
+    callback theme-changed(bool);
+    callback setup-back();
+    callback setup-rescan();
     callback open-setup();
     callback open-settings();
     callback close-settings();
@@ -57,8 +79,8 @@ export component AppWindow inherits Window {
     callback setup-finish();
     callback setup-cancel();
 
-    width: screen == 0 ? 380px : screen == 1 ? 560px : 680px;
-    height: screen == 0 ? 320px : screen == 1 ? 520px : 460px;
+    width: screen == 0 ? 404px : screen == 1 ? 560px : 680px;
+    height: screen == 0 ? 352px : screen == 1 ? 520px : 460px;
 
     if screen == 0 : TrayFlyout {
         width: parent.width;
@@ -68,6 +90,12 @@ export component AppWindow inherits Window {
         sources: root.sources;
         active-source: root.active-source;
         pending-source: root.pending-source;
+        last-requested: root.last-requested;
+        refreshing: root.refreshing;
+        detecting: root.detecting;
+        tray-available: root.tray-available;
+        hide-to-tray => { root.hide-to-tray(); }
+        refresh => { root.refresh(); }
         ready: root.ready;
         status-kind: root.status-kind;
         status-text: root.status-text;
@@ -85,6 +113,13 @@ export component AppWindow inherits Window {
         selected-monitor <=> root.selected-monitor;
         step: root.setup-step;
         busy: root.setup-busy;
+        can-cancel: root.setup-can-cancel;
+        can-proceed: root.setup-can-proceed;
+        can-rescan: root.setup-can-rescan;
+        message-kind: root.setup-message-kind;
+        monitor-name: root.monitor-name;
+        back => { root.setup-back(); }
+        rescan => { root.setup-rescan(); }
         message: root.setup-message;
         source-a-name <=> root.source-a-name;
         source-b-name <=> root.source-b-name;
@@ -99,6 +134,8 @@ export component AppWindow inherits Window {
         width: parent.width;
         height: parent.height;
         dark <=> root.dark;
+        version: root.version;
+        theme-changed(value) => { root.theme-changed(value); }
         monitor-name: root.monitor-name;
         monitor-detail: root.monitor-detail;
         sources: root.sources;

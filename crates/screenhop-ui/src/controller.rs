@@ -40,6 +40,8 @@ pub struct LocalView {
     pub sources: [SourceView; 2],
     /// 0 = A, 1 = B, -1 = unknown/unreadable/unconfigured.
     pub active_source: i32,
+    /// Only show an unverified hint when live input cannot be read.
+    pub last_requested: i32,
     /// 0 = A, 1 = B, -1 = no operation in flight.
     pub pending_source: i32,
     pub ready: bool,
@@ -93,7 +95,7 @@ pub fn build_view(
             label: source.label.clone(),
             detail: source
                 .confirmed_value
-                .map(|value| format!("Input code 0x{value:02X}"))
+                .map(|value| format!("Input 0x{value:02X}"))
                 .unwrap_or_else(|| "Not captured".to_owned()),
             configured: source.confirmed_value.is_some(),
         }
@@ -106,17 +108,22 @@ pub fn build_view(
         SourceState::Unknown(value) if ready => (
             -1,
             StatusKind::Warning,
-            "Current input is not one of the captured sources".to_owned(),
-            format!(
-                "The monitor reported 0x{value:02X}. Choose source A or B explicitly; screen-hop will not guess."
-            ),
+            "Input not recognized".to_owned(),
+            format!("The monitor reported 0x{value:02X}. Choose a source above."),
         ),
         SourceState::Unreadable if ready => (
             -1,
             StatusKind::Warning,
-            "Current input could not be confirmed".to_owned(),
-            "The monitor did not answer the input read. Choose a destination explicitly, or use the monitor's source control."
-                .to_owned(),
+            if config.last_requested.is_some() {
+                "Input unverified. Using the last request.".to_owned()
+            } else {
+                "Current input unavailable".to_owned()
+            },
+            if config.last_requested.is_some() {
+                String::new()
+            } else {
+                "Choose a source above or use the monitor button.".to_owned()
+            },
         ),
         SourceState::Unconfigured | SourceState::Unknown(_) | SourceState::Unreadable => (
             -1,
@@ -132,6 +139,11 @@ pub fn build_view(
         monitor_detail,
         sources,
         active_source,
+        last_requested: if ready && state == SourceState::Unreadable {
+            config.last_requested.map_or(-1, |s| s.index() as i32)
+        } else {
+            -1
+        },
         pending_source: pending.map_or(-1, |slot| slot.index() as i32),
         ready,
         status_kind,
@@ -148,9 +160,7 @@ pub fn build_view(
         };
         view.status_kind = StatusKind::Switching;
         view.status_text = format!("Switching to {label}…");
-        view.message =
-            "Waiting for the monitor to confirm the new input. The current source has not been changed in the UI yet."
-                .to_owned();
+        view.message.clear();
     }
 
     view
@@ -180,18 +190,13 @@ pub fn with_switch_report(
             }
             view.status_kind = StatusKind::Confirmed;
             view.status_text = format!("Switched to {target_label}");
-            view.message = "The monitor confirmed the new input.".to_owned();
+            view.message.clear();
         }
         LocalSwitchStatus::Executed(SwitchOutcome::AssumedSuccessReadbackInconclusive) => {
             view.active_source = -1;
             view.status_kind = StatusKind::Warning;
-            view.status_text = format!("Switch to {target_label} was sent but not confirmed");
-            view.message = if detail.is_empty() {
-                "The write succeeded, but the monitor stopped reporting its input. Use an explicit source button if the picture is not where expected."
-                    .to_owned()
-            } else {
-                detail.to_owned()
-            };
+            view.status_text = "Switch sent, input not confirmed".to_owned();
+            view.message = "Use the monitor button if needed.".to_owned();
         }
         LocalSwitchStatus::Executed(
             SwitchOutcome::Failed
@@ -310,7 +315,18 @@ mod tests {
         assert_eq!(view.active_source, -1);
         assert_eq!(view.status_kind, StatusKind::Warning);
         assert!(view.message.contains("0x1B"));
-        assert!(view.message.contains("will not guess"));
+        assert_eq!(view.last_requested, -1);
+    }
+
+    #[test]
+    fn only_an_unreadable_monitor_can_show_a_last_request_as_a_hint() {
+        let mut config = ready_config();
+        config.last_requested = Some(SourceSlot::B);
+        let view = build_view(&config, SourceState::Unreadable, None);
+        assert_eq!((view.active_source, view.last_requested), (-1, 1));
+        for state in [SourceState::Unknown(0x44), SourceState::A, SourceState::B] {
+            assert_eq!(build_view(&config, state, None).last_requested, -1);
+        }
     }
 
     #[test]
@@ -320,7 +336,7 @@ mod tests {
         assert_eq!(view.pending_source, 1);
         assert_eq!(view.status_kind, StatusKind::Switching);
         assert!(view.status_text.contains("Laptop"));
-        assert!(view.message.contains("not been changed"));
+        assert!(view.message.is_empty());
     }
 
     #[test]

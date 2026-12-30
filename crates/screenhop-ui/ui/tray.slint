@@ -1,0 +1,36 @@
+// Windows notification area. The app window owns all source and operation state.
+export component TrayIcon inherits SystemTrayIcon {
+    icon: @image-url("../assets/window-icon-64.png");
+    tooltip: "screen-hop · " + root.status();
+
+    pure callback status() -> string;
+    pure callback source-title(int) -> string;
+    pure callback can-switch() -> bool;
+    callback show-window();
+    callback switch-source(int);
+    callback quit();
+
+    clicked => { root.show-window(); }
+    Menu {
+        MenuItem {
+            title: "Show screen-hop";
+            activated => { root.show-window(); }
+        }
+        MenuSeparator {}
+        MenuItem {
+            title: root.source-title(0);
+            enabled: root.can-switch();
+            activated => { root.switch-source(0); }
+        }
+        MenuItem {
+            title: root.source-title(1);
+            enabled: root.can-switch();
+            activated => { root.switch-source(1); }
+        }
+        MenuSeparator {}
+        MenuItem {
+            title: "Quit screen-hop";
+            activated => { root.quit(); }
+        }
+    }
+}

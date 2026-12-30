@@ -5,11 +5,12 @@ The Inno Setup package installs screen-hop per user without administrator rights
 ## Build
 
 ```powershell
-cargo build --release -p screenhop-ui
-& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\screen-hop.iss
+cargo build --locked --release -p screenhop-ui
+./installer/build.ps1
 ```
 
-Output: `installer\dist\screen-hop-setup.exe`.
+The build script verifies the Inno Setup 6.7.4 download against a pinned SHA-256 and installs
+the compiler in portable mode under `target`. The installer is `installer\dist\screen-hop-setup.exe`.
 
 ## Installed behavior
 

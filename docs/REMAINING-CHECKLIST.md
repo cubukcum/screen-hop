@@ -38,7 +38,8 @@ Legend: ✅ complete in code · ⬜ requires hardware, packaging, or follow-up w
 
 - ⬜ Clean-install/uninstall test on supported Windows versions.
 - ⬜ Verify per-user autostart launches the local app.
-- ⬜ Code signing and release hashes.
-- ⬜ Native tray icon and hide/show lifecycle (not implemented yet).
+- ✅ Installer SHA-256 and a RustSec check before publication.
+- ⬜ Code signing.
+- ✅ Windows tray icon with explicit hide, show, source selection and quit.
 - ⬜ Optional global hotkey (not implemented yet).
 - ⬜ Expand the hardware matrix before making broad compatibility claims.

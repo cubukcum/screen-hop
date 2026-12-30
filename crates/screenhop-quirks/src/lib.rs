@@ -9,13 +9,13 @@
 //! and **nothing here authorizes a `0x60` write**. Only the two values captured locally for the
 //! selected monitor may be written. This is what makes accepting community quirk PRs safe.
 
-use std::collections::HashMap;
+use std::collections::{hash_map::Entry, HashMap};
 use std::path::Path;
-use std::{fs, io};
+use std::{fmt, fs, io};
 
 use screenhop_core::ActuationPolicy;
-use serde::de::Error as _;
-use serde::{Deserialize, Serialize};
+use serde::de::{value::MapAccessDeserializer, Error as _, IgnoredAny, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 
 /// Historical direction hint retained for compatibility with existing quirk files. Local mode
 /// does not use it to authorize or route a write.
@@ -191,25 +191,69 @@ impl QuirksDb {
     }
 }
 
-fn parse_layer(json: &str) -> Result<HashMap<String, Quirk>, serde_json::Error> {
-    let raw: HashMap<String, serde_json::Value> = serde_json::from_str(json)?;
-    let mut out = HashMap::new();
-    for (k, v) in raw {
-        // Top-level underscore keys are metadata, not monitor entries. Their shape is deliberately
-        // unrestricted so generated files can carry comments/build provenance without weakening
-        // schema validation for actual quirk objects.
-        if k.starts_with('_') {
-            continue;
-        }
-        if !v.is_object() {
-            return Err(serde_json::Error::custom(format!(
-                "quirk entry {k:?} must be an object"
-            )));
-        }
-        let quirk = serde_json::from_value::<Quirk>(v)?;
-        out.insert(k, quirk);
+// Parse directly from the input stream. Going through a JSON Value or HashMap first loses
+// duplicate keys, so a later empty object or field could silently erase a blocked input.
+struct LayerVisitor;
+
+impl<'de> Visitor<'de> for LayerVisitor {
+    type Value = HashMap<String, Quirk>;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("an object mapping monitor IDs to quirks")
     }
-    Ok(out)
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut entries = HashMap::new();
+        while let Some(key) = map.next_key::<String>()? {
+            if key.starts_with('_') {
+                map.next_value::<IgnoredAny>()?;
+                continue;
+            }
+            match entries.entry(key) {
+                Entry::Vacant(entry) => {
+                    entry.insert(map.next_value::<QuirkObject>()?.0);
+                }
+                Entry::Occupied(entry) => {
+                    return Err(A::Error::custom(format!(
+                        "duplicate quirk entry {:?}",
+                        entry.key()
+                    )));
+                }
+            }
+        }
+        Ok(entries)
+    }
+}
+
+// The derived struct deserializer detects duplicate fields but accepts positional arrays.
+// Keep the file format strictly object-only by passing it a map explicitly.
+struct QuirkObject(Quirk);
+
+impl<'de> Deserialize<'de> for QuirkObject {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ObjectVisitor;
+
+        impl<'de> Visitor<'de> for ObjectVisitor {
+            type Value = QuirkObject;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a quirk object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                Quirk::deserialize(MapAccessDeserializer::new(map)).map(QuirkObject)
+            }
+        }
+
+        deserializer.deserialize_map(ObjectVisitor)
+    }
+}
+
+fn parse_layer(json: &str) -> Result<HashMap<String, Quirk>, serde_json::Error> {
+    let mut input = serde_json::Deserializer::from_str(json);
+    let entries = input.deserialize_map(LayerVisitor)?;
+    input.end()?;
+    Ok(entries)
 }
 
 fn read_layer(path: &Path) -> io::Result<HashMap<String, Quirk>> {
@@ -346,6 +390,21 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_monitor_or_field_cannot_erase_a_restriction() {
+        for json in [
+            r#"{"M":{"blocked_input_values":[15]},"M":{}}"#,
+            r#"{"M":{"blocked_input_values":[15]},"\u004d":{}}"#,
+            r#"{"M":{"blocked_input_values":[15],"blocked_input_values":[]}}"#,
+            r#"{"M":{"settle_ms":"invalid","settle_ms":500}}"#,
+        ] {
+            assert!(
+                parse_layer(json).is_err(),
+                "accepted ambiguous layer {json}"
+            );
+        }
+    }
+
+    #[test]
     fn malformed_entries_fail_the_layer_but_underscore_metadata_is_allowed() {
         let valid = r#"{
             "_comment": "metadata is ignored",
@@ -364,5 +423,7 @@ mod tests {
         let unknown_field = r#"{"M":{"blocked_inputs":[15]}}"#;
         assert!(parse_layer(wrong_type).is_err());
         assert!(parse_layer(unknown_field).is_err());
+        assert!(parse_layer(r#"{"M":[]}"#).is_err());
+        assert!(parse_layer(r#"{"M":{}} {}"#).is_err());
     }
 }

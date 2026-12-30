@@ -32,7 +32,7 @@ the monitor's on-screen menu.
 - Multiple selected monitors in v1.
 - Arbitrary input-code probing.
 - Keyboard/mouse sharing, window-layout restoration, scheduling, or phone/web control.
-- Native tray integration and global hotkeys until they are implemented as explicit follow-ups.
+- Global hotkeys and native tray integration outside Windows.
 
 ## 3. Product flow
 
@@ -140,7 +140,7 @@ pull-to-self result is useful history but does not prove this one-controller pat
 
 ## 8. Follow-ups
 
-- Native system-tray icon with hide/show lifecycle.
+- Extend Windows tray support to other platforms.
 - Global keyboard shortcut.
 - Broader real-hardware matrix and per-model quirks.
 - Installer/signing polish.

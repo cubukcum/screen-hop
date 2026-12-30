@@ -14,7 +14,7 @@ be written, and a quirk can *restrict* but never *authorize* a write.
 
 ## Prerequisites
 
-- Rust **1.92+** (the floor is set by the Slint UI stack; CI builds on current stable).
+- Rust **1.96+** (the floor is set by the locked Slint UI stack).
 - Windows is the primary target; the pure-logic crates build and test on any platform.
 
 ## Build & test
@@ -29,10 +29,14 @@ all four must pass:
 
 ```sh
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo build --workspace --all-targets
-cargo test  --workspace
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo build --locked --workspace --all-targets
+cargo test --locked --workspace
 ```
+
+CI also runs `cargo audit --deny yanked` against the full lockfile. The optional native tray
+test needs a Windows desktop. Run `cargo test -p screenhop-ui --bin screenhop-ui tray_smoke -- --ignored`
+to check hide, restore, and guarded menu commands without touching a real monitor.
 
 The M0 hardware spike (interactive; reads/writes a real monitor's input source):
 

@@ -11,7 +11,7 @@
 ; installer\README.md.
 
 #define AppName "screen-hop"
-#define AppVersion "0.3.2"
+#define AppVersion "0.4.0"
 
 [Setup]
 AppId={{7F3A9C2E-1B4D-4E8A-9C5F-2D6E8A1B3C4D}
@@ -28,13 +28,16 @@ OutputDir=dist
 OutputBaseFilename=screen-hop-setup
 Compression=lzma2
 SolidCompression=yes
-ArchitecturesInstallIn64BitMode=x64
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+VersionInfoVersion={#AppVersion}
 WizardStyle=modern
 SetupIconFile=..\crates\screenhop-ui\assets\screen-hop.ico
 UninstallDisplayIcon={app}\screenhop-ui.exe
 
 [Files]
 Source: "..\target\release\screenhop-ui.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\vendor\mccs-db\COPYING"; DestDir: "{app}\licenses"; DestName: "mccs-db.txt"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\screen-hop"; Filename: "{app}\screenhop-ui.exe"
@@ -44,6 +47,9 @@ Name: "{group}\Uninstall screen-hop"; Filename: "{uninstallexe}"
 Name: "autostart"; Description: "Start screen-hop automatically when I sign in"; GroupDescription: "Startup:"
 
 [Registry]
+; An upgrade must also honor unchecking the previously enabled startup task.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; \
+    ValueName: "screen-hop"; Flags: deletevalue; Tasks: not autostart
 ; Per-user autostart (no admin). Removed automatically on uninstall.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; \
     ValueName: "screen-hop"; ValueData: """{app}\screenhop-ui.exe"""; \

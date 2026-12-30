@@ -9,8 +9,9 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -157,8 +158,8 @@ pub struct LocalConfig {
     pub sources: [SourceConfig; 2],
     /// Stable/driver monitor id -> friendly user-facing name.
     pub monitor_aliases: HashMap<String, String>,
-    /// Most recent source whose switch was an effective success. Used only when an inactive input
-    /// makes live input read-back unavailable.
+    /// Most recent effective switch, until contradicted by a live read. Used only when an
+    /// inactive input makes live input read-back unavailable.
     pub last_requested: Option<SourceSlot>,
 }
 
@@ -348,9 +349,33 @@ pub fn ensure_config_dir() -> io::Result<PathBuf> {
 
 /// Write through a same-directory temporary file, then atomically rename it into place.
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let temporary = path.with_extension("tmp");
-    fs::write(&temporary, bytes)?;
-    fs::rename(&temporary, path)
+    static SEQUENCE: AtomicUsize = AtomicUsize::new(0);
+
+    if path.file_name().is_none() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "missing file name",
+        ));
+    }
+
+    // Separate instances must never truncate each other's staging file. Exclusive creation
+    // also leaves pre-existing files (including links and interrupted saves) untouched.
+    let (temporary, mut file) = loop {
+        let id = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let temporary = path.with_added_extension(format!("{}.{}.tmp", std::process::id(), id));
+        match fs::File::create_new(&temporary) {
+            Ok(file) => break (temporary, file),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    };
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    let result = written.and_then(|()| fs::rename(&temporary, path));
+    if result.is_err() {
+        let _ = fs::remove_file(temporary);
+    }
+    result
 }
 
 pub fn save_config(dir: &Path, config: &LocalConfig) -> io::Result<()> {
@@ -424,7 +449,20 @@ mod tests {
         atomic_write(&path, b"first").unwrap();
         atomic_write(&path, b"second").unwrap();
         assert_eq!(fs::read(path).unwrap(), b"second");
-        assert!(!dir.join("config.tmp").exists());
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn atomic_write_leaves_unrelated_files_alone_and_cleans_up_on_rename_failure() {
+        let dir = temp_dir();
+        let other = dir.join("config.tmp");
+        fs::write(&other, b"another instance").unwrap();
+        let path = dir.join(CONFIG_FILE);
+        fs::create_dir(&path).unwrap();
+        assert!(atomic_write(&path, b"new config").is_err());
+        assert!(path.is_dir());
+        assert_eq!(fs::read(other).unwrap(), b"another instance");
+        assert_eq!(fs::read_dir(dir).unwrap().count(), 2);
     }
 
     #[test]

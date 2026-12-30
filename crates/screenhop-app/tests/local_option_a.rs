@@ -101,6 +101,7 @@ fn toggle_switches_a_to_b_and_b_to_a() {
     let to_b = switcher.toggle(&mut config);
     assert_eq!(to_b.requested_source, Some(SourceSlot::B));
     assert_eq!(to_b.state_before, Some(SourceState::A));
+    assert_eq!(to_b.state_after(&config), Some(SourceState::B));
     assert_eq!(
         to_b.status,
         LocalSwitchStatus::Executed(SwitchOutcome::Success)
@@ -135,7 +136,51 @@ fn unknown_readable_input_never_uses_last_requested_or_writes() {
         report.status,
         LocalSwitchStatus::NoWrite(LocalNoWriteReason::UnknownCurrentInput)
     );
+    assert_eq!(config.last_requested, None);
+    assert_eq!(
+        report.state_after(&config),
+        Some(SourceState::Unknown(0x44))
+    );
+    switcher.driver_mut().current = None;
+    assert_eq!(
+        switcher.toggle(&mut config).status,
+        LocalSwitchStatus::NoWrite(LocalNoWriteReason::UnreadableCurrentInput)
+    );
     assert!(switcher.driver_mut().writes.is_empty());
+}
+
+#[test]
+fn a_physical_input_change_invalidates_toggle_history_even_if_reads_then_stop() {
+    let mut config = ready_config();
+    config.last_requested = Some(SourceSlot::B);
+    assert!(!config.invalidate_stale_request(SourceState::B));
+    assert!(!config.invalidate_stale_request(SourceState::Unreadable));
+    assert_eq!(config.last_requested, Some(SourceSlot::B));
+    assert!(config.invalidate_stale_request(SourceState::A));
+    assert!(!config.invalidate_stale_request(SourceState::A));
+    let mut switcher = switcher(FakeDriver::unreadable(), QuirksDb::default());
+    let report = switcher.toggle(&mut config);
+    assert_eq!(
+        report.status,
+        LocalSwitchStatus::NoWrite(LocalNoWriteReason::UnreadableCurrentInput)
+    );
+    assert!(switcher.driver_mut().writes.is_empty());
+}
+
+#[test]
+fn failed_switch_keeps_the_actual_observation_and_clears_contradicted_history() {
+    let mut config = ready_config();
+    config.last_requested = Some(SourceSlot::B);
+    let mut driver = FakeDriver::at(INPUT_A);
+    driver.apply_write = false;
+    let mut switcher = switcher(driver, QuirksDb::default());
+    let report = switcher.switch_to(&mut config, SourceSlot::B);
+    assert_eq!(
+        report.status,
+        LocalSwitchStatus::Executed(SwitchOutcome::Failed)
+    );
+    assert_eq!(report.state_after(&config), Some(SourceState::A));
+    assert_eq!(config.last_requested, None);
 }
 
 #[test]
@@ -190,6 +235,7 @@ fn blocked_quirk_wins_over_both_value_allow_list() {
         LocalSwitchStatus::Executed(SwitchOutcome::BlockedValue)
     );
     assert_eq!(report.attempts, 0);
+    assert_eq!(report.state_after(&config), None);
     assert!(switcher.driver_mut().writes.is_empty());
 }
 
@@ -251,6 +297,7 @@ fn executor_retry_and_inconclusive_readback_are_preserved_in_local_report() {
         LocalSwitchStatus::Executed(SwitchOutcome::AssumedSuccessReadbackInconclusive)
     );
     assert_eq!(report.attempts, 2);
+    assert_eq!(report.state_after(&config), Some(SourceState::Unreadable));
     assert_eq!(switcher.driver_mut().writes, vec![u32::from(INPUT_B); 2]);
     assert_eq!(config.last_requested, Some(SourceSlot::B));
 }

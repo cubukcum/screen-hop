@@ -1,6 +1,6 @@
 import { Theme } from "theme.slint";
-import { StrokeIcon } from "icons.slint";
-import { ScrollView } from "std-widgets.slint";
+import { StrokeIcon, InfoGlyph } from "icons.slint";
+import { LineEdit, ScrollView } from "std-widgets.slint";
 
 export struct DetectedMonitor {
     name: string,
@@ -10,85 +10,128 @@ export struct DetectedMonitor {
 
 global SetupGlyph {
     out property <string> monitor: "M3 5.5 L21 5.5 L21 17 L3 17 Z M9 20 L15 20 M12 17 L12 20";
-    out property <string> source: "M5 8 L18 8 M15 5 L18 8 L15 11 M19 16 L6 16 M9 13 L6 16 L9 19";
     out property <string> check: "M5 12.5 L9.5 17 L19 7";
-    out property <string> alert: "M12 4 L22 19.5 L2 19.5 Z M12 10 L12 14.2";
+    out property <string> alert: "M12 4 L22 19.5 L2 19.5 Z M12 9 L12 14 M12 15.5 L12 17";
 }
 
-component Button inherits Rectangle {
+// The same custom controls are used in setup, settings and the switch window.
+// Ignore auto-repeat so holding Enter cannot skip a step or repeat a switch.
+export component ActionArea inherits FocusScope {
+    in property <string> label;
+    out property <bool> hovered: touch.has-hover;
+    callback clicked();
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+
+    key-pressed(event) => {
+        if (root.enabled && (event.text == Key.Return || event.text == Key.Space)) {
+            if !event.repeat { root.clicked(); }
+            return accept;
+        }
+        reject
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component ActionButton inherits Rectangle {
     in property <string> label;
     in property <bool> primary: false;
     in property <bool> enabled: true;
-    callback clicked;
+    callback clicked();
 
     height: 36px;
     width: label-text.preferred-width + 32px;
     border-radius: 7px;
-    background: primary
-        ? (enabled ? (hit.has-hover ? #0c6f39 : Theme.accent) : Theme.subtle)
-        : (enabled && hit.has-hover ? Theme.bg2 : Theme.layer);
-    border-width: primary && enabled ? 0px : 1px;
-    border-color: Theme.ctl-stroke;
-    opacity: enabled ? 1 : 0.5;
-    animate background { duration: 140ms; }
+    background: !enabled ? Theme.bg2 : primary
+        ? (hit.hovered ? Theme.accent.darker(10%) : Theme.accent)
+        : (hit.hovered ? Theme.bg2 : Theme.layer);
+    border-width: hit.has-focus ? 2px : 1px;
+    border-color: hit.has-focus ? Theme.text : primary && enabled ? Theme.accent : Theme.ctl-stroke;
+    animate background { duration: 120ms; }
 
-    hit := TouchArea {
-        enabled: root.enabled;
-        clicked => { root.clicked(); }
-    }
     label-text := Text {
         text: root.label;
-        color: root.primary && root.enabled ? #ffffff : Theme.text2;
-        font-size: 12.5px;
-        font-weight: 650;
+        color: !root.enabled ? Theme.text3 : root.primary ? (Theme.dark ? #10291c : #ffffff) : Theme.text;
+        font-size: 13px;
+        font-weight: 600;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
+    hit := ActionArea {
+        label: root.label;
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
 }
 
-component StepBadge inherits Rectangle {
+export component NameField inherits VerticalLayout {
+    in property <string> label;
+    in property <string> detail;
+    in-out property <string> value;
+    callback edited();
+
+    horizontal-stretch: 1;
+    spacing: 6px;
+    Text { text: root.label; color: Theme.text; font-size: 13px; font-weight: 600; }
+    LineEdit {
+        height: 38px;
+        accessible-label: root.label;
+        text <=> root.value;
+        font-size: 14px;
+        edited => { root.edited(); }
+    }
+    if root.detail != "" : Text {
+        text: root.detail;
+        color: Theme.text3;
+        font-size: 12px;
+        overflow: elide;
+    }
+}
+
+component StepBadge inherits HorizontalLayout {
     in property <int> index;
     in property <int> current;
     in property <string> label;
     property <bool> complete: current > index;
     property <bool> active: current == index;
 
-    width: 120px;
-    height: 44px;
-    background: transparent;
-    VerticalLayout {
-        alignment: center;
-        spacing: 4px;
-        Rectangle {
-            width: 20px;
-            height: 20px;
-            border-radius: 10px;
-            background: root.complete || root.active ? Theme.accent : transparent;
-            border-width: root.complete || root.active ? 0px : 1px;
-            border-color: Theme.ctl-stroke;
-            if root.complete : StrokeIcon {
-                width: 12px;
-                height: 12px;
-                tint: #ffffff;
-                sw: 2.2px;
-                commands: SetupGlyph.check;
-            }
-            if !root.complete : Text {
-                text: "\{root.index}";
-                color: root.active ? #ffffff : Theme.text3;
-                font-size: 10px;
-                font-weight: 700;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
+    spacing: 7px;
+    cross-axis-alignment: center;
+    Rectangle {
+        width: 23px;
+        height: 23px;
+        border-radius: 12px;
+        background: root.active ? Theme.accent : root.complete ? Theme.accent-soft : Theme.bg;
+        border-width: root.active || root.complete ? 0px : 1px;
+        border-color: Theme.ctl-stroke;
+        if root.complete : StrokeIcon {
+            width: 16px;
+            height: 16px;
+            tint: Theme.accent-text;
+            sw: 2.2px;
+            commands: SetupGlyph.check;
         }
-        Text {
-            text: root.label;
-            color: root.active ? Theme.accent-text : Theme.text3;
-            font-size: 10px;
-            font-weight: root.active ? 700 : 550;
+        if !root.complete : Text {
+            text: "\{root.index}";
+            color: root.active ? (Theme.dark ? #10291c : #ffffff) : Theme.text2;
+            font-size: 12px;
+            font-weight: 650;
             horizontal-alignment: center;
+            vertical-alignment: center;
         }
+    }
+    Text {
+        text: root.label;
+        color: root.active ? Theme.accent-text : Theme.text2;
+        font-size: 12px;
+        font-weight: root.active ? 650 : 500;
     }
 }
 
@@ -98,163 +141,147 @@ component MonitorOption inherits Rectangle {
     in property <int> display-number;
     in property <bool> recommended;
     in property <bool> selected;
-    callback clicked;
+    in property <bool> enabled;
+    callback clicked();
 
-    height: 60px;
+    height: 56px;
     border-radius: 9px;
-    background: selected ? Theme.accent-soft : (hit.has-hover ? Theme.layer2 : Theme.layer);
-    border-width: selected ? 2px : 1px;
-    border-color: selected ? Theme.accent : Theme.stroke;
-    animate background { duration: 140ms; }
+    background: selected ? Theme.accent-soft : hit.hovered ? Theme.layer2 : Theme.layer;
+    border-width: selected || hit.has-focus ? 2px : 1px;
+    border-color: hit.has-focus ? Theme.text : selected ? Theme.accent : Theme.ctl-stroke;
+    animate background { duration: 120ms; }
 
-    hit := TouchArea { clicked => { root.clicked(); } }
     HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
-        spacing: 11px;
-        VerticalLayout {
-            alignment: center;
-            Rectangle {
-                width: 30px;
-                height: 30px;
-                border-radius: 7px;
-                background: selected ? Theme.accent : Theme.subtle;
-                StrokeIcon {
-                    width: 17px;
-                    height: 17px;
-                    tint: selected ? #ffffff : Theme.text2;
-                    commands: SetupGlyph.monitor;
-                }
-            }
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 12px;
+        cross-axis-alignment: center;
+        StrokeIcon {
+            width: 21px;
+            height: 21px;
+            tint: root.selected ? Theme.accent-text : Theme.text2;
+            commands: SetupGlyph.monitor;
         }
         VerticalLayout {
             horizontal-stretch: 1;
-            alignment: center;
             spacing: 2px;
             Text {
-                text: "Option \{root.display-number} · \{root.name}";
+                text: "\{root.display-number}.  \{root.name}";
                 color: Theme.text;
-                font-size: 13px;
-                font-weight: 650;
+                font-size: 14px;
+                font-weight: 600;
                 overflow: elide;
             }
             Text {
                 text: root.detail;
-                color: root.recommended ? Theme.accent-text : Theme.text3;
-                font-size: 10.5px;
-                font-weight: root.recommended ? 650 : 500;
+                color: root.recommended ? Theme.accent-text : Theme.text2;
+                font-size: 11.5px;
                 overflow: elide;
             }
         }
-        VerticalLayout {
-            alignment: center;
-            Rectangle {
-                width: 18px;
-                height: 18px;
-                border-radius: 9px;
-                border-width: selected ? 5px : 1px;
-                border-color: selected ? Theme.accent : Theme.ctl-stroke;
-                background: Theme.layer;
-            }
+        Rectangle {
+            width: 18px;
+            height: 18px;
+            border-radius: 9px;
+            border-width: root.selected ? 5px : 1px;
+            border-color: root.selected ? Theme.accent : Theme.text3;
+            background: Theme.layer;
         }
+    }
+    hit := ActionArea {
+        label: "\{root.display-number}. \{root.name}. \{root.detail}";
+        enabled: root.enabled;
+        accessible-role: radio-button;
+        accessible-checked: root.selected;
+        clicked => { root.clicked(); }
     }
 }
 
 component InstructionCard inherits Rectangle {
-    in property <string> eyebrow;
     in property <string> title;
     in property <string> body;
     in property <int> number;
 
-    border-radius: 10px;
+    border-radius: 9px;
     background: Theme.layer;
     border-width: 1px;
     border-color: Theme.stroke;
     HorizontalLayout {
-        padding: 16px;
-        spacing: 13px;
-        VerticalLayout {
-            alignment: start;
-            Rectangle {
-                width: 34px;
-                height: 34px;
-                border-radius: 17px;
-                background: Theme.accent-soft;
-                Text {
-                    text: "\{root.number}";
-                    color: Theme.accent-text;
-                    font-size: 14px;
-                    font-weight: 750;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
+        padding: 14px;
+        spacing: 12px;
+        cross-axis-alignment: start;
+        Rectangle {
+            width: 25px;
+            height: 25px;
+            border-radius: 13px;
+            background: Theme.accent-soft;
+            Text {
+                text: "\{root.number}";
+                color: Theme.accent-text;
+                font-size: 13px;
+                font-weight: 650;
+                horizontal-alignment: center;
+                vertical-alignment: center;
             }
         }
         VerticalLayout {
             horizontal-stretch: 1;
             spacing: 4px;
-            Text { text: root.eyebrow; color: Theme.text3; font-size: 10px; font-weight: 750; letter-spacing: 0.45px; }
-            Text { text: root.title; color: Theme.text; font-size: 15px; font-weight: 650; wrap: word-wrap; }
-            Text { text: root.body; color: Theme.text2; font-size: 11.5px; wrap: word-wrap; }
+            Text { text: root.title; color: Theme.text; font-size: 14px; font-weight: 600; wrap: word-wrap; }
+            Text { text: root.body; color: Theme.text2; font-size: 13px; wrap: word-wrap; }
         }
     }
 }
 
-component NameField inherits VerticalLayout {
-    in property <string> label;
-    in-out property <string> value;
-    spacing: 5px;
-    Text { text: root.label; color: Theme.text2; font-size: 11.5px; font-weight: 650; }
-    Rectangle {
-        height: 38px;
-        border-radius: 7px;
-        background: Theme.subtle;
-        border-width: 1px;
-        border-color: input.has-focus ? Theme.accent : Theme.ctl-stroke;
-        HorizontalLayout {
-            padding-left: 11px;
-            padding-right: 11px;
-            input := TextInput {
-                text <=> root.value;
-                color: Theme.text;
-                font-size: 13px;
-                single-line: true;
+// Keep feedback next to the controls. Long OS error details can scroll independently.
+component SetupMessage inherits Rectangle {
+    in property <string> message;
+    in property <int> kind;
+    height: min(104px, max(44px, message-text.preferred-height + 22px));
+    background: kind == 2 ? Theme.warn-bg : kind == 1 ? Theme.ok-bg : Theme.layer;
+    HorizontalLayout {
+        padding-left: 20px;
+        padding-right: 16px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 10px;
+        cross-axis-alignment: center;
+        if root.kind == 0 : InfoGlyph { tint: Theme.text2; }
+        if root.kind != 0 : StrokeIcon {
+            width: 18px;
+            height: 18px;
+            sw: 2px;
+            tint: root.kind == 2 ? Theme.warn-accent : Theme.accent-text;
+            commands: root.kind == 2 ? SetupGlyph.alert : SetupGlyph.check;
+        }
+        scroll := ScrollView {
+            horizontal-stretch: 1;
+            min-height: 0px;
+            cross-axis-self-alignment: stretch;
+            message-text := Text {
+                width: parent.width;
+                text: root.message;
+                color: root.kind == 2 ? Theme.warn-text : root.kind == 1 ? Theme.accent-text : Theme.text2;
+                font-size: 12.5px;
+                wrap: word-wrap;
                 vertical-alignment: center;
             }
         }
     }
+    changed message => { scroll.content-y = 0px; }
 }
 
-component SetupMessageCard inherits Rectangle {
-    in property <string> message;
-
-    height: max(42px, message-text.preferred-height + 20px);
-    border-radius: 8px;
-    background: Theme.warn-bg;
-    border-width: 1px;
-    border-color: Theme.warn-stroke;
-    HorizontalLayout {
-        padding: 10px;
-        spacing: 8px;
-        StrokeIcon { width: 15px; height: 15px; tint: Theme.warn-accent; commands: SetupGlyph.alert; }
-        message-text := Text {
-            horizontal-stretch: 1;
-            text: root.message;
-            color: Theme.warn-text;
-            font-size: 11px;
-            wrap: word-wrap;
-        }
-    }
-}
-
-// Four-step local calibration. Step 3 deliberately says what the app is doing: it waits for a
-// physical change, captures B, then attempts to return to A automatically before setup can finish.
 export component SetupWizard inherits Rectangle {
     in property <[DetectedMonitor]> detected-monitors;
     in-out property <int> selected-monitor: -1;
     in property <int> step: 1;
     in property <bool> busy: false;
+    in property <bool> can-cancel;
+    in property <bool> can-proceed;
+    in property <bool> can-rescan;
+    in property <string> monitor-name;
     in property <string> message;
+    in property <int> message-kind;
     in-out property <string> source-a-name;
     in-out property <string> source-b-name;
 
@@ -263,61 +290,58 @@ export component SetupWizard inherits Rectangle {
     callback listen-b();
     callback finish();
     callback cancel();
+    callback back();
+    callback rescan();
 
-    // A long monitor list can be scrolled. Every new step must begin at its heading rather than
-    // inheriting that offset from the shared scrolling body.
-    changed step => { body-scroll.viewport-y = 0px; }
+    changed step => { body-scroll.content-y = 0px; }
 
-    property <string> selected-name: selected-monitor >= 0 && selected-monitor < detected-monitors.length
-        ? detected-monitors[selected-monitor].name
-        : "the selected monitor";
+    property <bool> has-selection: selected-monitor >= 0 && selected-monitor < detected-monitors.length;
+    property <string> selected-name: has-selection ? detected-monitors[selected-monitor].name : monitor-name;
 
-    border-radius: 11px;
     background: Theme.bg;
-    border-width: 1px;
-    border-color: Theme.stroke;
-    drop-shadow-blur: 34px;
-    drop-shadow-color: #00000026;
-    drop-shadow-offset-y: 10px;
-    clip: true;
-
     VerticalLayout {
         HorizontalLayout {
-            padding-left: 18px;
-            padding-right: 18px;
-            padding-top: 14px;
-            padding-bottom: 11px;
-            spacing: 10px;
-            VerticalLayout {
+            height: 62px;
+            padding-left: 20px;
+            padding-right: 20px;
+            spacing: 14px;
+            cross-axis-alignment: center;
+            Text { text: "Monitor setup"; color: Theme.text; font-size: 18px; font-weight: 650; }
+            Text {
+                text: root.step > 1 ? root.selected-name : "";
+                color: Theme.text2;
+                font-size: 13px;
                 horizontal-stretch: 1;
-                spacing: 2px;
-                Text { text: "Set up local switching"; color: Theme.text; font-size: 16px; font-weight: 700; }
-                Text { text: "One monitor · two sources · this PC only"; color: Theme.text3; font-size: 10.5px; }
+                overflow: elide;
             }
-            VerticalLayout { alignment: center; Button { label: "Cancel"; enabled: !root.busy; clicked => { root.cancel(); } } }
+            if root.can-cancel : ActionButton {
+                label: "Cancel";
+                enabled: !root.busy;
+                clicked => { root.cancel(); }
+            }
         }
 
-        Rectangle { height: 1px; background: Theme.stroke; }
-
-        HorizontalLayout {
-            padding-left: 18px;
-            padding-right: 18px;
-            padding-top: 8px;
-            padding-bottom: 8px;
-            spacing: 8px;
-            alignment: center;
-            StepBadge { index: 1; current: root.step; label: "Monitor"; }
-            StepBadge { index: 2; current: root.step; label: "Source A"; }
-            StepBadge { index: 3; current: root.step; label: "Source B"; }
-            StepBadge { index: 4; current: root.step; label: "Names"; }
+        Rectangle {
+            height: 48px;
+            background: Theme.layer;
+            HorizontalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                cross-axis-alignment: center;
+                spacing: 12px;
+                StepBadge { index: 1; current: root.step; label: "Monitor"; }
+                Rectangle { height: 1px; horizontal-stretch: 1; background: root.step > 1 ? Theme.accent : Theme.ctl-stroke; }
+                StepBadge { index: 2; current: root.step; label: "Source A"; }
+                Rectangle { height: 1px; horizontal-stretch: 1; background: root.step > 2 ? Theme.accent : Theme.ctl-stroke; }
+                StepBadge { index: 3; current: root.step; label: "Source B"; }
+                Rectangle { height: 1px; horizontal-stretch: 1; background: root.step > 3 ? Theme.accent : Theme.ctl-stroke; }
+                StepBadge { index: 4; current: root.step; label: "Names"; }
+            }
         }
-
-        Rectangle { height: 1px; background: Theme.stroke; }
 
         body-scroll := ScrollView {
             horizontal-stretch: 1;
             vertical-stretch: 1;
-
             VerticalLayout {
                 width: parent.width;
                 alignment: start;
@@ -327,156 +351,147 @@ export component SetupWizard inherits Rectangle {
                 padding-bottom: 12px;
                 spacing: 10px;
 
-            if root.step == 1 : VerticalLayout {
-                alignment: start;
-                spacing: 9px;
-                Text { text: "Choose the monitor to control"; color: Theme.text; font-size: 17px; font-weight: 650; }
                 Text {
-                    text: "Choose the physical screen whose Input / Source button you use to switch between devices. If one row shows its brand and model, try that one first.";
-                    color: Theme.text2;
-                    font-size: 11.5px;
-                    wrap: word-wrap;
+                    text: root.step == 1 ? "Choose a monitor"
+                        : root.step == 2 ? "Capture this PC as source A"
+                        : root.step == 3 ? "Test the return from source B"
+                        : "Name your sources";
+                    color: Theme.text;
+                    font-size: 18px;
+                    font-weight: 650;
                 }
-                Text {
-                    text: "Selecting it and pressing Continue does not change the input; the next step only reads it.";
-                    color: Theme.accent-text;
-                    font-size: 11px;
-                    font-weight: 600;
-                    wrap: word-wrap;
-                }
-                if root.message != "" : SetupMessageCard { message: root.message; }
-                Rectangle { height: 3px; }
-                if root.detected-monitors.length == 0 : Rectangle {
-                    height: 82px;
-                    border-radius: 9px;
-                    background: Theme.warn-bg;
-                    border-width: 1px;
-                    border-color: Theme.warn-stroke;
-                    HorizontalLayout {
-                        padding: 13px;
-                        spacing: 10px;
-                        StrokeIcon { width: 17px; height: 17px; tint: Theme.warn-accent; commands: SetupGlyph.alert; }
-                        Text { text: "No DDC/CI monitor was found. Enable DDC/CI in the monitor menu, then reopen setup."; color: Theme.warn-text; font-size: 11.5px; wrap: word-wrap; }
+                if root.step == 1 : VerticalLayout {
+                    alignment: start;
+                    spacing: 8px;
+                    Text {
+                        text: "Choose the display shared by both devices. The next step only reads its input.";
+                        color: Theme.text2;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    if root.detected-monitors.length == 0 && !root.busy : Text {
+                        text: root.can-rescan
+                            ? "No monitors found. Check the cable, turn on DDC/CI in the monitor menu and select Rescan."
+                            : "No monitors available. Check the display connection and reopen screen-hop.";
+                        color: Theme.warn-text;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    for monitor[index] in root.detected-monitors : MonitorOption {
+                        name: monitor.name;
+                        detail: monitor.detail;
+                        display-number: index + 1;
+                        recommended: monitor.recommended;
+                        enabled: !root.busy && root.can-proceed;
+                        selected: root.selected-monitor == index;
+                        clicked => { root.selected-monitor = index; }
+                    }
+                    if root.detected-monitors.length > 0 && root.detected-monitors.length <= 2 && root.message == "" : VerticalLayout {
+                        padding-top: 14px;
+                        spacing: 5px;
+                        Text { text: "Before you continue"; color: Theme.text; font-size: 14px; font-weight: 600; }
+                        Text {
+                            text: "Enable DDC/CI in the monitor menu. Locate the monitor’s Input or Source button so you can switch back by hand if needed.";
+                            color: Theme.text2;
+                            font-size: 13px;
+                            wrap: word-wrap;
+                        }
                     }
                 }
-                for monitor[index] in root.detected-monitors : MonitorOption {
-                    name: monitor.name;
-                    detail: monitor.detail;
-                    display-number: index + 1;
-                    recommended: monitor.recommended;
-                    selected: root.selected-monitor == index;
-                    clicked => { root.selected-monitor = index; }
-                }
-            }
 
-            if root.step == 2 : VerticalLayout {
-                alignment: start;
-                spacing: 11px;
-                Text { text: "Capture source A"; color: Theme.text; font-size: 17px; font-weight: 650; }
-                Text { text: "This records the input that is visible right now. It does not switch anything yet."; color: Theme.text2; font-size: 11.5px; wrap: word-wrap; }
-                Rectangle { height: 3px; }
-                InstructionCard {
-                    number: 1;
-                    eyebrow: "ON THE MONITOR";
-                    title: "Show the first device on " + root.selected-name;
-                    body: "Use the monitor's physical Input / Source control if needed. Make sure the picture you want to call source A is visible.";
-                }
-                InstructionCard {
-                    number: 2;
-                    eyebrow: "IN SCREEN-HOP";
-                    title: "Capture the active input code";
-                    body: "screen-hop will read VCP 0x60 and save that value only after the monitor reports it.";
-                }
-            }
-
-            if root.step == 3 : VerticalLayout {
-                alignment: start;
-                spacing: 11px;
-                Text { text: "Teach source B and verify the return path"; color: Theme.text; font-size: 17px; font-weight: 650; }
-                Text { text: "The app must prove that this PC can switch the monitor back after the other input becomes active."; color: Theme.text2; font-size: 11.5px; wrap: word-wrap; }
-                Rectangle { height: 3px; }
-                InstructionCard {
-                    number: 1;
-                    eyebrow: "START LISTENING";
-                    title: "Then physically switch to the other input";
-                    body: "screen-hop waits for a different 0x60 value and records it as source B. Nothing is guessed.";
-                }
-                InstructionCard {
-                    number: 2;
-                    eyebrow: "AUTOMATIC SAFETY TEST";
-                    title: "screen-hop switches back to source A";
-                    body: "Setup continues only after A is confirmed. If the picture does not return, use the monitor's physical Input / Source button to select A; the app may be hidden on B.";
-                }
-            }
-
-            if root.step == 4 : VerticalLayout {
-                alignment: start;
-                spacing: 11px;
-                Text { text: "Name the two sources"; color: Theme.text; font-size: 17px; font-weight: 650; }
-                Text { text: "Use labels you will recognize in the tray. You can change them later in Settings without recapturing the inputs."; color: Theme.text2; font-size: 11.5px; wrap: word-wrap; }
-                Rectangle { height: 4px; }
-                HorizontalLayout {
-                    spacing: 10px;
-                    NameField { horizontal-stretch: 1; label: "Source A"; value <=> root.source-a-name; }
-                    NameField { horizontal-stretch: 1; label: "Source B"; value <=> root.source-b-name; }
-                }
-                Rectangle {
-                    height: 61px;
-                    border-radius: 9px;
-                    background: Theme.accent-soft;
-                    border-width: 1px;
-                    border-color: Theme.accent-soft-stroke;
-                    HorizontalLayout {
-                        padding: 12px;
-                        spacing: 10px;
-                        StrokeIcon { width: 17px; height: 17px; tint: Theme.accent-text; sw: 2px; commands: SetupGlyph.check; }
-                        Text { text: "Both source codes were captured and the automatic return test passed."; color: Theme.accent-text; font-size: 11.5px; font-weight: 600; wrap: word-wrap; }
+                if root.step == 2 : VerticalLayout {
+                    alignment: start;
+                    spacing: 12px;
+                    InstructionCard {
+                        number: 1;
+                        title: "Show this PC on the selected monitor";
+                        body: "If you see the other device, use the monitor’s Input or Source button to return to this PC.";
+                    }
+                    InstructionCard {
+                        number: 2;
+                        title: "Select “Capture source A”";
+                        body: "Leave this PC visible while screen-hop reads the input. If the read fails, check that DDC/CI is on in the monitor menu.";
                     }
                 }
-            }
 
-            if root.step != 1 && root.message != "" : SetupMessageCard { message: root.message; }
+                if root.step == 3 : VerticalLayout {
+                    alignment: start;
+                    spacing: 12px;
+                    InstructionCard {
+                        number: 1;
+                        title: "Select “Listen for source B”";
+                        body: "Within 30 seconds, use the monitor’s Input or Source button to switch to the other device.";
+                    }
+                    InstructionCard {
+                        number: 2;
+                        title: "Wait for screen-hop to bring this PC back";
+                        body: "If the picture stays on the other device, use the monitor’s button to return to source A. Setup can only continue after a confirmed return.";
+                    }
+                }
 
+                if root.step == 4 : VerticalLayout {
+                    alignment: start;
+                    spacing: 22px;
+                    Text {
+                        text: "Give each device a different name. You can change these later in Settings without repeating the test.";
+                        color: Theme.text2;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        spacing: 14px;
+                        NameField { label: "Source A · This PC"; value <=> root.source-a-name; }
+                        NameField { label: "Source B · Other device"; value <=> root.source-b-name; }
+                    }
+                }
             }
         }
 
-        Rectangle { height: 1px; background: Theme.stroke; }
+        if root.message != "" : SetupMessage {
+            kind: root.message-kind;
+            message: root.message;
+        }
 
+        Rectangle { height: 1px; background: Theme.stroke; }
         HorizontalLayout {
+            height: 64px;
             padding-left: 20px;
             padding-right: 20px;
-            padding-top: 12px;
-            padding-bottom: 12px;
-            Text {
-                text: root.busy ? (root.step == 3 ? "Listening and testing…" : "Reading the monitor…") : "Step \{root.step} of 4";
-                color: root.busy ? Theme.accent-text : Theme.text3;
-                font-size: 11px;
-                font-weight: root.busy ? 650 : 500;
-                vertical-alignment: center;
+            spacing: 10px;
+            cross-axis-alignment: center;
+            if root.step == 1 : ActionButton {
+                label: root.busy ? "Scanning…" : "Rescan";
+                enabled: !root.busy && root.can-rescan;
+                clicked => { root.rescan(); }
+            }
+            if root.step > 1 : ActionButton {
+                label: "Back";
+                enabled: !root.busy;
+                clicked => { root.back(); }
             }
             Rectangle { horizontal-stretch: 1; }
-            if root.step == 1 : Button {
+            if root.step == 1 : ActionButton {
                 label: "Continue";
                 primary: true;
-                enabled: !root.busy && root.selected-monitor >= 0 && root.selected-monitor < root.detected-monitors.length;
+                enabled: !root.busy && root.can-proceed && root.has-selection;
                 clicked => { root.continue(); }
             }
-            if root.step == 2 : Button {
-                label: root.busy ? "Capturing…" : "Capture source A";
+            if root.step == 2 : ActionButton {
+                label: root.busy ? "Reading…" : "Capture source A";
                 primary: true;
-                enabled: !root.busy;
+                enabled: !root.busy && root.can-proceed;
                 clicked => { root.capture-a(); }
             }
-            if root.step == 3 : Button {
+            if root.step == 3 : ActionButton {
                 label: root.busy ? "Listening…" : "Listen for source B";
                 primary: true;
-                enabled: !root.busy;
+                enabled: !root.busy && root.can-proceed;
                 clicked => { root.listen-b(); }
             }
-            if root.step == 4 : Button {
+            if root.step == 4 : ActionButton {
                 label: "Finish setup";
                 primary: true;
-                enabled: !root.busy && root.source-a-name != "" && root.source-b-name != "";
+                enabled: !root.busy && root.can-proceed && root.source-a-name != "" && root.source-b-name != "";
                 clicked => { root.finish(); }
             }
         }

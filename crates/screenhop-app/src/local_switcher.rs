@@ -21,12 +21,33 @@ pub enum SourceState {
 }
 
 impl SourceState {
+    fn classify_read(value: Option<u32>, values: [u16; 2]) -> Self {
+        match value {
+            Some(value) if value == u32::from(values[SourceSlot::A.index()]) => Self::A,
+            Some(value) if value == u32::from(values[SourceSlot::B.index()]) => Self::B,
+            Some(value) => Self::Unknown(value),
+            None => Self::Unreadable,
+        }
+    }
+
     pub const fn slot(self) -> Option<SourceSlot> {
         match self {
             Self::A => Some(SourceSlot::A),
             Self::B => Some(SourceSlot::B),
             Self::Unknown(_) | Self::Unreadable | Self::Unconfigured => None,
         }
+    }
+}
+
+impl LocalConfig {
+    /// A physical input change can make the previous app request misleading. Forget it on
+    /// contradictory evidence, while keeping it across the expected loss of inactive-input reads.
+    /// Returns true when the caller should persist the cleared history.
+    pub fn invalidate_stale_request(&mut self, observed: SourceState) -> bool {
+        if observed != SourceState::Unreadable && self.last_requested != observed.slot() {
+            return self.last_requested.take().is_some();
+        }
+        false
     }
 }
 
@@ -77,6 +98,19 @@ pub struct LocalSwitchReport {
 }
 
 impl LocalSwitchReport {
+    /// Reuse the executor's own verification without another slow hardware read. A failed
+    /// verification may still tell us which input is visible. An inconclusive write never
+    /// makes the requested destination a confirmed one.
+    pub fn state_after(&self, config: &LocalConfig) -> Option<SourceState> {
+        if self.attempts == 0 {
+            return self.state_before;
+        }
+        Some(SourceState::classify_read(
+            self.observed_value,
+            config.confirmed_values()?,
+        ))
+    }
+
     fn no_write(
         requested_source: Option<SourceSlot>,
         state_before: Option<SourceState>,
@@ -163,7 +197,7 @@ impl<D: MonitorDriver, L: Delayer, C: Clock> LocalSwitcher<D, L, C> {
         let Ok(ready) = Self::ready_config(config) else {
             return SourceState::Unconfigured;
         };
-        Self::classify_read(
+        SourceState::classify_read(
             self.executor.driver_mut().try_read_input(&ready.monitor_id),
             ready.values,
         )
@@ -199,6 +233,8 @@ impl<D: MonitorDriver, L: Delayer, C: Clock> LocalSwitcher<D, L, C> {
         let report = LocalSwitchReport::from_executor(source, result);
         if report.status.is_effective_success() {
             config.last_requested = Some(source);
+        } else if let Some(observed) = report.state_after(config) {
+            config.invalidate_stale_request(observed);
         }
         report
     }
@@ -220,10 +256,11 @@ impl<D: MonitorDriver, L: Delayer, C: Clock> LocalSwitcher<D, L, C> {
                 );
             }
         };
-        let state = Self::classify_read(
+        let state = SourceState::classify_read(
             self.executor.driver_mut().try_read_input(&ready.monitor_id),
             ready.values,
         );
+        config.invalidate_stale_request(state);
 
         let target = match state {
             SourceState::A => SourceSlot::B,
@@ -255,15 +292,6 @@ impl<D: MonitorDriver, L: Delayer, C: Clock> LocalSwitcher<D, L, C> {
         let mut report = self.switch_to(config, target);
         report.state_before = Some(state);
         report
-    }
-
-    fn classify_read(value: Option<u32>, values: [u16; 2]) -> SourceState {
-        match value {
-            Some(value) if value == u32::from(values[SourceSlot::A.index()]) => SourceState::A,
-            Some(value) if value == u32::from(values[SourceSlot::B.index()]) => SourceState::B,
-            Some(value) => SourceState::Unknown(value),
-            None => SourceState::Unreadable,
-        }
     }
 
     fn ready_config(config: &LocalConfig) -> Result<ReadyConfig, (LocalNoWriteReason, String)> {
